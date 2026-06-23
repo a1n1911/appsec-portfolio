@@ -1,0 +1,5 @@
+# Intentionally vulnerable dependencies for SCA lab (Trivy)
+# Fix in exercise 04: upgrade flask and werkzeug
+flask==2.0.1
+werkzeug==2.0.1
+requests==2.25.0

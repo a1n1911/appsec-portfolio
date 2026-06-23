@@ -1,0 +1,21 @@
+global:
+  enabled: true
+  tlsDisable: true
+
+server:
+  dev:
+    enabled: true
+  standalone:
+    enabled: true
+  dataStorage:
+    enabled: false
+  service:
+    type: ClusterIP
+    port: 8200
+
+injector:
+  enabled: false
+
+ui:
+  enabled: true
+  serviceType: ClusterIP

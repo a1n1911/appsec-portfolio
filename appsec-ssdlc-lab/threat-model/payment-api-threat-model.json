@@ -1,0 +1,104 @@
+{
+  "version": "2.0.3",
+  "summary": {
+    "title": "Payment API - AppSec Lab",
+    "owner": "AppSec TechLead Course",
+    "description": "Online money transfer API for DevSecOps lab"
+  },
+  "detail": {
+    "contributors": [],
+    "diagrams": [
+      {
+        "id": 0,
+        "title": "Payment API Data Flow",
+        "diagramType": "STRIDE",
+        "placeholder": true,
+        "thumbnail": "./public/content/images/thumbnail.stride.jpg",
+        "version": "2.0.3",
+        "cells": [
+          {
+            "position": { "x": 50, "y": 200 },
+            "size": { "width": 120, "height": 60 },
+            "attrs": { "text": { "text": "Mobile App" } },
+            "shape": "actor",
+            "id": "actor-mobile",
+            "zIndex": 1
+          },
+          {
+            "position": { "x": 250, "y": 200 },
+            "size": { "width": 140, "height": 70 },
+            "attrs": { "text": { "text": "Payment API" } },
+            "shape": "process",
+            "id": "process-api",
+            "zIndex": 2
+          },
+          {
+            "position": { "x": 480, "y": 200 },
+            "size": { "width": 120, "height": 60 },
+            "attrs": { "text": { "text": "Database" } },
+            "shape": "store",
+            "id": "store-db",
+            "zIndex": 3
+          }
+        ]
+      }
+    ],
+    "diagramTop": 0,
+    "reviewer": "",
+    "threatTop": 0,
+    "threats": [
+      {
+        "id": "threat-1",
+        "title": "SQL Injection in transfer endpoint",
+        "status": "Open",
+        "severity": "High",
+        "type": "Tampering",
+        "description": "User input concatenated into SQL query without parameterization",
+        "mitigation": "Use parameterized queries; SAST gate on MR",
+        "modelType": "STRIDE",
+        "new": false,
+        "number": 1,
+        "score": ""
+      },
+      {
+        "id": "threat-2",
+        "title": "Hardcoded API secret in source code",
+        "status": "Open",
+        "severity": "High",
+        "type": "Information disclosure",
+        "description": "API key committed to repository",
+        "mitigation": "Secret scanning in CI; Vault + ESO for runtime secrets",
+        "modelType": "STRIDE",
+        "new": false,
+        "number": 2,
+        "score": ""
+      },
+      {
+        "id": "threat-3",
+        "title": "IDOR on get-docs — no owner authorization",
+        "status": "Open",
+        "severity": "Critical",
+        "type": "Information disclosure",
+        "description": "PUT /api-branch-docs/api/v1/get-docs returns any document by docId without checking requester",
+        "mitigation": "AuthZ on docId; design review + API test",
+        "modelType": "STRIDE",
+        "new": false,
+        "number": 3,
+        "score": ""
+      },
+      {
+        "id": "threat-4",
+        "title": "Predictable OTP on verification/otp/sms",
+        "status": "Open",
+        "severity": "High",
+        "type": "Spoofing",
+        "description": "Static OTP 123456, no rate limiting — brute force possible",
+        "mitigation": "Crypto-random OTP, rate limit, lockout",
+        "modelType": "STRIDE",
+        "new": false,
+        "number": 4,
+        "score": ""
+      }
+    ]
+  }
+}

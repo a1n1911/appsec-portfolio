@@ -1,0 +1,4 @@
+reports/
+payment-api-image.tar
+*.tar
+.DS_Store

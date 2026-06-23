@@ -1,0 +1,71 @@
+rules:
+  - id: fintech-hardcoded-oauth-partner-key
+    message: >-
+      Hardcoded OAuth/CAS partner key detected. In regulated fintech, partner
+      credentials must come from Vault/ESO or a secrets manager — not source code.
+    severity: ERROR
+    languages: [python]
+    metadata:
+      category: security
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: $VAR = "cas-partner-..."
+          - pattern: $VAR = 'cas-partner-...'
+      - pattern-not: $VAR = os.environ.get(...)
+
+  - id: fintech-sql-string-concat-payment
+    message: >-
+      SQL query built with string concatenation in payment handler. Use
+      parameterized queries to prevent SQL injection on financial data.
+    severity: ERROR
+    languages: [python]
+    metadata:
+      category: security
+      cwe: "CWE-89: SQL Injection"
+      confidence: HIGH
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: request.get_json()
+              - pattern: request.args.get(...)
+              - pattern: request.form.get(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: |
+                  f"... $SQL ..."
+              - pattern: |
+                  "..." + $X + "..."
+
+  - id: fintech-missing-auth-before-db-read
+    message: >-
+      Database read on user-owned resource without visible authorization check.
+      IDOR on document/KYC endpoints is a common finding in mobile banking APIs.
+      Verify ownership before returning data (design + code review).
+    severity: WARNING
+    languages: [python]
+    metadata:
+      category: security
+      cwe: "CWE-639: Authorization Bypass Through User-Controlled Key"
+      confidence: LOW
+      note: "Low confidence — use with threat modeling, not as blocking gate day 1"
+    patterns:
+      - pattern: |
+          def $FUNC(...):
+            ...
+            $DATA = request.get_json() or {}
+            ...
+            conn.execute($QUERY)
+            ...
+            return jsonify(...)
+      - pattern-not: |
+          def $FUNC(...):
+            ...
+            if not $AUTH:
+              ...
+      - metavariable-regex:
+          metavariable: $FUNC
+          regex: (get_docs|get_document|fetch_record|load_user_data).*

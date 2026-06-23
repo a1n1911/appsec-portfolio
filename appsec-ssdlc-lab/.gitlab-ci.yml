@@ -1,0 +1,245 @@
+stages:
+  - lint
+  - sast
+  - secrets
+  - sca
+  - iac
+  - build
+  - container_scan
+  - sbom
+  - report
+  - deploy
+
+variables:
+  PAYMENT_IMAGE: payment-api:lab
+  REPORTS_DIR: reports
+  SEMGREP_APP_TOKEN: ""
+
+# --- Lint ---
+lint:dockerfile:
+  stage: lint
+  image: hadolint/hadolint:latest-debian
+  script:
+    - hadolint apps/payment-api/Dockerfile || true
+  allow_failure: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE
+
+# --- SAST ---
+semgrep:
+  stage: sast
+  image: returntocorp/semgrep:latest
+  script:
+    - mkdir -p $REPORTS_DIR
+    - semgrep scan --config p/python --config p/flask --json -o $REPORTS_DIR/semgrep.json apps/payment-api/ || true
+    - semgrep scan --config p/python --config p/flask --sarif -o $REPORTS_DIR/semgrep.sarif apps/payment-api/ || true
+    - |
+      if [ -f $REPORTS_DIR/semgrep.json ]; then
+        FINDINGS=$(jq '.results | length' $REPORTS_DIR/semgrep.json)
+        echo "Semgrep findings: $FINDINGS"
+        if [ "$FINDINGS" -gt 0 ] && [ "$LAB_GATE_STRICT" = "true" ]; then
+          echo "SAST gate failed: $FINDINGS findings"
+          exit 1
+        fi
+      fi
+  artifacts:
+    paths:
+      - reports/semgrep.json
+      - reports/semgrep.sarif
+    expire_in: 1 week
+  rules:
+    - if: $CI_PIPELINE_SOURCE
+
+# --- Secrets ---
+gitleaks:
+  stage: secrets
+  image:
+    name: zricethezav/gitleaks:latest
+    entrypoint: [""]
+  script:
+    - mkdir -p $REPORTS_DIR
+    - gitleaks detect --source . --config .gitleaks.toml --report-path $REPORTS_DIR/gitleaks.json --report-format json --verbose || GITLEAKS_EXIT=$?
+    - |
+      if [ -f $REPORTS_DIR/gitleaks.json ]; then
+        LEAKS=$(jq 'length' $REPORTS_DIR/gitleaks.json 2>/dev/null || echo 0)
+        echo "Gitleaks findings: $LEAKS"
+        if [ "$LEAKS" -gt 0 ] && [ "$LAB_GATE_STRICT" = "true" ]; then
+          echo "Secret scan gate failed"
+          exit 1
+        fi
+      fi
+    - exit ${GITLEAKS_EXIT:-0}
+  artifacts:
+    paths:
+      - reports/gitleaks.json
+    expire_in: 1 week
+  allow_failure: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE
+
+# --- SCA ---
+trivy-fs:
+  stage: sca
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  script:
+    - mkdir -p $REPORTS_DIR
+    - trivy fs --severity HIGH,CRITICAL --format json -o $REPORTS_DIR/trivy-fs.json apps/payment-api/
+    - trivy fs --severity HIGH,CRITICAL apps/payment-api/
+    - |
+      if [ "$LAB_GATE_STRICT" = "true" ]; then
+        CRITICAL=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL")] | length' $REPORTS_DIR/trivy-fs.json 2>/dev/null || echo 0)
+        if [ "$CRITICAL" -gt 0 ]; then
+          echo "SCA gate failed: $CRITICAL CRITICAL CVEs"
+          exit 1
+        fi
+      fi
+  artifacts:
+    paths:
+      - reports/trivy-fs.json
+    expire_in: 1 week
+  rules:
+    - if: $CI_PIPELINE_SOURCE
+
+# --- IaC ---
+checkov:
+  stage: iac
+  image:
+    name: bridgecrew/checkov:latest
+    entrypoint: [""]
+  script:
+    - mkdir -p $REPORTS_DIR
+    - checkov -d iac/terraform --framework terraform -o json --output-file-path $REPORTS_DIR || true
+    - checkov -d iac/kubernetes --framework kubernetes -o json --output-file-path $REPORTS_DIR || true
+    - mv $REPORTS_DIR/results_json.json $REPORTS_DIR/checkov.json 2>/dev/null || true
+    - |
+      if [ -f $REPORTS_DIR/checkov.json ]; then
+        FAILED=$(jq '[.results.failed_checks[]?] | length' $REPORTS_DIR/checkov.json 2>/dev/null || echo 0)
+        echo "Checkov failed checks: $FAILED"
+        if [ "$FAILED" -gt 0 ] && [ "$LAB_GATE_STRICT" = "true" ]; then
+          echo "IaC gate failed"
+          exit 1
+        fi
+      fi
+  artifacts:
+    paths:
+      - reports/checkov.json
+    expire_in: 1 week
+  allow_failure: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE
+
+# --- Build ---
+docker-build:
+  stage: build
+  image: docker:24
+  services:
+    - docker:24-dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  script:
+    - docker build -t $PAYMENT_IMAGE apps/payment-api/
+    - docker save $PAYMENT_IMAGE -o payment-api-image.tar
+  artifacts:
+    paths:
+      - payment-api-image.tar
+    expire_in: 1 day
+  rules:
+    - if: $CI_PIPELINE_SOURCE
+
+# --- Container scan ---
+trivy-image:
+  stage: container_scan
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  needs:
+    - docker-build
+  script:
+    - mkdir -p $REPORTS_DIR
+    - docker load -i payment-api-image.tar
+    - trivy image --severity HIGH,CRITICAL --format json -o $REPORTS_DIR/trivy-image.json $PAYMENT_IMAGE
+    - trivy image --severity HIGH,CRITICAL $PAYMENT_IMAGE
+    - |
+      if [ "$LAB_GATE_STRICT" = "true" ]; then
+        CRITICAL=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL")] | length' $REPORTS_DIR/trivy-image.json 2>/dev/null || echo 0)
+        if [ "$CRITICAL" -gt 0 ]; then
+          echo "Container scan gate failed"
+          exit 1
+        fi
+      fi
+  artifacts:
+    paths:
+      - reports/trivy-image.json
+    expire_in: 1 week
+  rules:
+    - if: $CI_PIPELINE_SOURCE
+
+# --- SBOM ---
+syft-sbom:
+  stage: sbom
+  image:
+    name: anchore/syft:latest
+    entrypoint: [""]
+  needs:
+    - docker-build
+  script:
+    - mkdir -p $REPORTS_DIR
+    - docker load -i payment-api-image.tar
+    - syft $PAYMENT_IMAGE -o cyclonedx-json > $REPORTS_DIR/sbom.json
+    - echo "SBOM generated with $(jq '.components | length' $REPORTS_DIR/sbom.json) components"
+  artifacts:
+    paths:
+      - reports/sbom.json
+    expire_in: 1 week
+  rules:
+    - if: $CI_PIPELINE_SOURCE
+
+# --- Report aggregation ---
+report-summary:
+  stage: report
+  image: alpine:latest
+  needs:
+    - semgrep
+    - gitleaks
+    - trivy-fs
+    - checkov
+    - trivy-image
+    - syft-sbom
+  script:
+    - mkdir -p $REPORTS_DIR
+    - |
+      echo "# Security Scan Summary" > $REPORTS_DIR/summary.md
+      echo "Pipeline: $CI_PIPELINE_ID" >> $REPORTS_DIR/summary.md
+      echo "Commit: $CI_COMMIT_SHA" >> $REPORTS_DIR/summary.md
+      echo "" >> $REPORTS_DIR/summary.md
+      for f in semgrep gitleaks trivy-fs checkov trivy-image sbom; do
+        if [ -f "$REPORTS_DIR/${f}.json" ] || [ -f "$REPORTS_DIR/${f}.json" ]; then
+          echo "- $f: report generated" >> $REPORTS_DIR/summary.md
+        fi
+      done
+    - cat $REPORTS_DIR/summary.md
+  artifacts:
+    paths:
+      - reports/
+    expire_in: 1 week
+  rules:
+    - if: $CI_PIPELINE_SOURCE
+
+# --- Deploy (manual for lab) ---
+deploy-staging:
+  stage: deploy
+  image:
+    name: bitnami/kubectl:latest
+    entrypoint: [""]
+  needs:
+    - docker-build
+    - trivy-image
+  script:
+    - echo "Deploy step - run locally with: make deploy-insecure or make deploy-secure"
+    - echo "Load image to kind: kind load docker-image payment-api:lab --name appsec-lab"
+  when: manual
+  allow_failure: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE

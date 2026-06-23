@@ -1,0 +1,58 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: defectdojo
+      POSTGRES_USER: defectdojo
+      POSTGRES_PASSWORD: defectdojo
+    volumes:
+      - defectdojo_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U defectdojo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  defectdojo:
+    image: defectdojo/defectdojo-django:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DD_DEBUG: "False"
+      DD_ALLOWED_HOSTS: "*"
+      DD_DATABASE_URL: postgresql://defectdojo:defectdojo@postgres:5432/defectdojo
+      DD_CELERY_BROKER_URL: redis://redis:6379/0
+      DD_SECRET_KEY: "lab-secret-key-change-in-prod"
+      DD_CREDENTIAL_AES_256_KEY: "0123456789abcdef0123456789abcdef"
+      DD_ADMIN_USER: admin
+      DD_ADMIN_PASSWORD: admin
+      DD_ADMIN_MAIL: admin@lab.local
+      DD_INITIALIZE: "true"
+    ports:
+      - "8080:8000"
+    volumes:
+      - defectdojo_media:/app/media
+
+  defectdojo-celery:
+    image: defectdojo/defectdojo-celery:latest
+    depends_on:
+      - defectdojo
+      - redis
+    environment:
+      DD_DATABASE_URL: postgresql://defectdojo:defectdojo@postgres:5432/defectdojo
+      DD_CELERY_BROKER_URL: redis://redis:6379/0
+      DD_SECRET_KEY: "lab-secret-key-change-in-prod"
+      DD_CREDENTIAL_AES_256_KEY: "0123456789abcdef0123456789abcdef"
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  defectdojo_postgres:
+  defectdojo_media:

@@ -1,0 +1,13 @@
+# For Kyverno exercise 07 - should be blocked
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kyverno-test-privileged
+  namespace: payment-api
+spec:
+  containers:
+    - name: test
+      image: busybox:latest
+      command: ["sleep", "3600"]
+      securityContext:
+        privileged: true

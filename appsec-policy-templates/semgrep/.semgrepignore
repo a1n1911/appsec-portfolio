@@ -1,0 +1,6 @@
+# Semgrep suppressions — example for FP tuning
+rules:
+  - id: python.flask.debug.debug-enabled
+    paths:
+      exclude:
+        - apps/payment-api/app.py

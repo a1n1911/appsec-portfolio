@@ -1,0 +1,9 @@
+[allowlist]
+description = "Allowlist for example configs and test fixtures"
+paths = [
+  '''apps/payment-api/config.example.env''',
+]
+
+[allowlist.rules]
+id = "generic-api-key"
+description = "Example key in test fixtures only"

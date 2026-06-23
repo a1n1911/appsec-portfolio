@@ -1,0 +1,76 @@
+# Security pipeline stages — extract into .gitlab-ci.yml
+# Companion to appsec-ssdlc-lab. Set LAB_GATE_STRICT=true after tuning.
+
+stages:
+  - lint
+  - sast
+  - secrets
+  - sca
+  - iac
+  - build
+  - container_scan
+  - sbom
+  - report
+
+variables:
+  REPORTS_DIR: reports
+  # advisory (false) → blocking (true) after FP rate < 15% on target repos
+  LAB_GATE_STRICT: "false"
+
+semgrep:
+  stage: sast
+  image: returntocorp/semgrep:latest
+  script:
+    - mkdir -p $REPORTS_DIR
+    - semgrep scan --config p/python --config p/flask --config semgrep/rules/ --json -o $REPORTS_DIR/semgrep.json apps/
+    - |
+      FINDINGS=$(jq '.results | length' $REPORTS_DIR/semgrep.json)
+      if [ "$FINDINGS" -gt 0 ] && [ "$LAB_GATE_STRICT" = "true" ]; then exit 1; fi
+  artifacts:
+    paths: [reports/semgrep.json]
+
+gitleaks:
+  stage: secrets
+  image:
+    name: zricethezav/gitleaks:latest
+    entrypoint: [""]
+  script:
+    - mkdir -p $REPORTS_DIR
+    - gitleaks detect --source . --config gitleaks/.gitleaks.toml --report-path $REPORTS_DIR/gitleaks.json --report-format json || GITLEAKS_EXIT=$?
+    - |
+      LEAKS=$(jq 'length' $REPORTS_DIR/gitleaks.json 2>/dev/null || echo 0)
+      if [ "$LEAKS" -gt 0 ] && [ "$LAB_GATE_STRICT" = "true" ]; then exit 1; fi
+    - exit ${GITLEAKS_EXIT:-0}
+  artifacts:
+    paths: [reports/gitleaks.json]
+
+trivy-fs:
+  stage: sca
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  script:
+    - mkdir -p $REPORTS_DIR
+    - trivy fs --severity HIGH,CRITICAL --format json -o $REPORTS_DIR/trivy-fs.json apps/
+    - |
+      if [ "$LAB_GATE_STRICT" = "true" ]; then
+        CRITICAL=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL")] | length' $REPORTS_DIR/trivy-fs.json)
+        [ "$CRITICAL" -gt 0 ] && exit 1
+      fi
+  artifacts:
+    paths: [reports/trivy-fs.json]
+
+checkov:
+  stage: iac
+  image:
+    name: bridgecrew/checkov:latest
+    entrypoint: [""]
+  script:
+    - mkdir -p $REPORTS_DIR
+    - checkov -d iac/ --framework terraform,kubernetes -o json --output-file-path $REPORTS_DIR || true
+    - mv $REPORTS_DIR/results_json.json $REPORTS_DIR/checkov.json 2>/dev/null || true
+    - |
+      FAILED=$(jq '[.results.failed_checks[]?] | length' $REPORTS_DIR/checkov.json 2>/dev/null || echo 0)
+      if [ "$FAILED" -gt 0 ] && [ "$LAB_GATE_STRICT" = "true" ]; then exit 1; fi
+  artifacts:
+    paths: [reports/checkov.json]
